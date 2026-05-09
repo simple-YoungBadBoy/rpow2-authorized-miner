@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
@@ -43,8 +44,25 @@ struct Cli {
 #[derive(Debug, Deserialize)]
 struct MeResponse {
     email: String,
-    balance: u64,
-    minted: u64,
+    #[serde(default)]
+    balance_base_units: Option<BaseUnitValue>,
+    #[serde(default)]
+    minted_base_units: Option<BaseUnitValue>,
+    #[serde(default)]
+    sent_base_units: Option<BaseUnitValue>,
+    #[serde(default)]
+    received_base_units: Option<BaseUnitValue>,
+    #[serde(default)]
+    balance: Option<BaseUnitValue>,
+    #[serde(default)]
+    minted: Option<BaseUnitValue>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum BaseUnitValue {
+    String(String),
+    Number(u64),
 }
 
 #[derive(Debug, Deserialize)]
@@ -121,9 +139,25 @@ async fn main() -> anyhow::Result<()> {
     let mint_retry_delay = Duration::from_millis(cli.mint_retry_delay_ms);
 
     let me = client.me().await.context("failed to verify session")?;
+    let balance_base_units = me
+        .balance_base_units()
+        .context("GET /me response missing balance_base_units")?;
+    let minted_base_units = me
+        .minted_base_units()
+        .context("GET /me response missing minted_base_units")?;
+    let sent_base_units = me.sent_base_units().unwrap_or_else(|| Cow::Borrowed("-"));
+    let received_base_units = me
+        .received_base_units()
+        .unwrap_or_else(|| Cow::Borrowed("-"));
     println!(
-        "logged_in_as: {} balance: {} minted: {}",
-        me.email, me.balance, me.minted
+        "logged_in_as: {} balance_base_units: {} balance_rpow: {} minted_base_units: {} minted_rpow: {} sent_base_units: {} received_base_units: {}",
+        me.email,
+        balance_base_units,
+        format_base_units(&balance_base_units),
+        minted_base_units,
+        format_base_units(&minted_base_units),
+        sent_base_units,
+        received_base_units
     );
     println!("threads: {} min_delay_ms: {}", threads, cli.min_delay_ms);
 
@@ -161,6 +195,66 @@ async fn main() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+impl MeResponse {
+    fn balance_base_units(&self) -> Option<Cow<'_, str>> {
+        self.balance_base_units
+            .as_ref()
+            .or(self.balance.as_ref())
+            .map(BaseUnitValue::as_cow)
+    }
+
+    fn minted_base_units(&self) -> Option<Cow<'_, str>> {
+        self.minted_base_units
+            .as_ref()
+            .or(self.minted.as_ref())
+            .map(BaseUnitValue::as_cow)
+    }
+
+    fn sent_base_units(&self) -> Option<Cow<'_, str>> {
+        self.sent_base_units.as_ref().map(BaseUnitValue::as_cow)
+    }
+
+    fn received_base_units(&self) -> Option<Cow<'_, str>> {
+        self.received_base_units.as_ref().map(BaseUnitValue::as_cow)
+    }
+}
+
+impl BaseUnitValue {
+    fn as_cow(&self) -> Cow<'_, str> {
+        match self {
+            Self::String(value) => Cow::Borrowed(value),
+            Self::Number(value) => Cow::Owned(value.to_string()),
+        }
+    }
+}
+
+fn format_base_units(value: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() {
+        return "0".to_string();
+    }
+
+    let value = value.trim_start_matches('0');
+    let value = if value.is_empty() { "0" } else { value };
+    if value.len() <= 9 {
+        let padded = format!("{value:0>9}");
+        let fractional = padded.trim_end_matches('0');
+        if fractional.is_empty() {
+            return "0".to_string();
+        }
+        return format!("0.{}", fractional);
+    }
+
+    let split_at = value.len() - 9;
+    let whole = &value[..split_at];
+    let fractional = value[split_at..].trim_end_matches('0');
+    if fractional.is_empty() {
+        whole.to_string()
+    } else {
+        format!("{whole}.{fractional}")
+    }
 }
 
 async fn run_round(
@@ -463,7 +557,9 @@ mod tests {
                 seen.fetch_add(1, Ordering::SeqCst);
                 assert!(request.contains("Cookie: sid=test"));
                 if request.starts_with("GET /me ") {
-                    json_response(r#"{"email":"owner@example.com","balance":1,"minted":2}"#)
+                    json_response(
+                        r#"{"email":"owner@example.com","balance_base_units":"1000000000","minted_base_units":"2000000000","sent_base_units":"0","received_base_units":"0"}"#,
+                    )
                 } else if request.starts_with("POST /challenge ") {
                     json_response(
                         r#"{"challenge_id":"c1","nonce_prefix":"deadbeef","difficulty_bits":8}"#,
@@ -481,10 +577,58 @@ mod tests {
         let client = Rpow2Client::new(server.base_url(), "sid=test".to_string()).unwrap();
         let me = client.me().await.unwrap();
         assert_eq!(me.email, "owner@example.com");
+        assert_eq!(me.balance_base_units().unwrap(), "1000000000");
+        assert_eq!(me.minted_base_units().unwrap(), "2000000000");
         run_round(&client, 1, 1, 2, Duration::from_millis(1))
             .await
             .unwrap();
         assert_eq!(seen.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn me_accepts_current_base_units_schema() {
+        let server = TestServer::spawn(|request| {
+            if request.starts_with("GET /me ") {
+                json_response(
+                    r#"{"email":"owner@example.com","balance_base_units":"1234567890","minted_base_units":"2000000","sent_base_units":"0","received_base_units":"50","wrap_allowed":false}"#,
+                )
+            } else {
+                response(404, r#"{"error":"NOT_FOUND","message":"not found"}"#)
+            }
+        });
+
+        let client = Rpow2Client::new(server.base_url(), "sid=test".to_string()).unwrap();
+        let me = client.me().await.unwrap();
+        assert_eq!(me.email, "owner@example.com");
+        assert_eq!(me.balance_base_units().unwrap(), "1234567890");
+        assert_eq!(me.minted_base_units().unwrap(), "2000000");
+        assert_eq!(me.sent_base_units().unwrap(), "0");
+        assert_eq!(me.received_base_units().unwrap(), "50");
+    }
+
+    #[tokio::test]
+    async fn me_accepts_legacy_numeric_schema() {
+        let server = TestServer::spawn(|request| {
+            if request.starts_with("GET /me ") {
+                json_response(r#"{"email":"owner@example.com","balance":1,"minted":2}"#)
+            } else {
+                response(404, r#"{"error":"NOT_FOUND","message":"not found"}"#)
+            }
+        });
+
+        let client = Rpow2Client::new(server.base_url(), "sid=test".to_string()).unwrap();
+        let me = client.me().await.unwrap();
+        assert_eq!(me.email, "owner@example.com");
+        assert_eq!(me.balance_base_units().unwrap(), "1");
+        assert_eq!(me.minted_base_units().unwrap(), "2");
+    }
+
+    #[test]
+    fn base_units_are_formatted_as_rpow() {
+        assert_eq!(format_base_units("0"), "0");
+        assert_eq!(format_base_units("1"), "0.000000001");
+        assert_eq!(format_base_units("1000000000"), "1");
+        assert_eq!(format_base_units("1234567890"), "1.23456789");
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 ---
 name: rpow2-authorized-miner
-description: Use when a user wants help installing, cloning, setting up, or running the standalone RPOW2 authorized CLI miner from GitHub on Windows PowerShell, macOS, or Linux; generating safe commands for explicit RPOW2 cookie usage; checking Rust/Cargo and thread counts; running single-account production validation or conservative continuous mode; explaining mint retry options and TLS handshake EOF errors; without reading browser cookies, depending on another repository, or generating high-frequency/bulk mining workflows.
+description: Use when a user wants help installing, cloning, setting up, or running the standalone RPOW2 authorized CLI miner from GitHub on Windows PowerShell, macOS, or Linux; generating safe commands for explicit RPOW2 cookie usage; checking Rust/Cargo and thread counts; running single-account production validation or conservative continuous mode; explaining base-unit wallet output, mint retry options, and TLS handshake EOF errors; without reading browser cookies, depending on another repository, or generating high-frequency/bulk mining workflows.
 ---
 
 # RPOW2 Authorized Miner
@@ -165,6 +165,12 @@ Local benchmark, no network access:
 ```bash
 cargo +1.88.0 run --release --bin local_pow_bench -- --prefix deadbeef --difficulty 8
 ```
+
+## Output Notes
+
+- Startup success prints `logged_in_as`, `balance_base_units`, `balance_rpow`, `minted_base_units`, `minted_rpow`, `sent_base_units`, and `received_base_units`.
+- RPOW uses 9 decimal places: `1000000000` base units equals `1` RPOW.
+- Successful mint output includes `round`, `token_id`, `solution_nonce`, `average_mh_s`, and `mint_attempts`.
 
 ## Error Handling
 

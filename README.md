@@ -5,7 +5,7 @@ Standalone Rust CLI tools for local RPOW2 proof-of-work benchmarking and authori
 This repository contains:
 
 - `local_pow_bench`: local-only SHA-256 PoW benchmark.
-- `rpow2_authorized_miner`: authorized CLI miner that requests `/challenge`, computes the nonce locally, and submits `/mint`.
+- `rpow2_authorized_miner`: authorized CLI miner that verifies `/me`, requests `/challenge`, computes the nonce locally, and submits `/mint`.
 - `skills/rpow2-authorized-miner`: Codex skill instructions for generating safe macOS/Linux/Windows run commands.
 
 ## Safety Boundaries
@@ -139,6 +139,16 @@ cargo +1.88.0 run --release --bin rpow2_authorized_miner -- `
   --mint-retries 2 `
   --mint-retry-delay-ms 750
 ```
+
+## Output Notes
+
+Startup success prints:
+
+```text
+logged_in_as: owner@example.com balance_base_units: 1000000000 balance_rpow: 1 minted_base_units: 2000000 minted_rpow: 0.002 sent_base_units: 0 received_base_units: 0
+```
+
+RPOW uses 9 decimal places. `1000000000` base units equals `1` RPOW.
 
 ## Error Notes
 
